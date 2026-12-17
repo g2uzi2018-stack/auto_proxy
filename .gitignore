@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+.pytest_cache/
+.vscode/
+.idea/
+# Local configurations, probe results and backups can contain private data.
+*.yaml
+*.yml
+*.bak
+*.json
+质量报告*.md
+profiles/
+tools/
+*.mmdb
+*.metadb
+*.db
+*.sqlite*
+*.log
+*.zip
+*.exe
