@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import tempfile
 
 import yaml
@@ -60,11 +61,14 @@ def read_profiles():
         if not url.startswith(("http://", "https://")):
             raise ValueError("订阅地址格式异常")
         sources.append((url, nodes))
-        if any(g["name"] == "Proxies" for g in cfg.get("proxy-groups", [])):
+        # 缺少规则的订阅仍可提供节点，不覆盖已有的分流模板。
+        groups = cfg.get("proxy-groups")
+        if (isinstance(cfg.get("rules"), list) and isinstance(groups, list)
+                and any(isinstance(g, dict) and g.get("name") == "Proxies" for g in groups)):
             base = cfg
             sources.insert(0, sources.pop())
     if base is None:
-        raise ValueError("找不到包含 Proxies 的分流模板，保留原文件")
+        raise ValueError("找不到包含目标节点、Proxies 和 rules 的分流模板，保留原文件")
     return sources, base
 
 
@@ -94,13 +98,25 @@ def config(sources, base):
                        "filter": "(?i)(?:" + regex + ")", "empty-fallback": "REJECT"})
     # Preserve each service's original default (including Bilibili's DIRECT).
     for group in base["proxy-groups"]:
-        if group["name"] in ("Proxies", "HK", "TW", *COUNTRIES):
+        if group["name"] in ("Proxies", AUTO, "HK", "TW", *COUNTRIES):
             continue
         choices = [v for v in group["proxies"] if v in ("Proxies", "DIRECT", "REJECT", *COUNTRIES)]
         if not choices or choices[0] != group["proxies"][0]:
             raise ValueError("原分流策略发生变化，无法保留默认选项")
         groups.append({"name": group["name"], "type": "select", "proxies": choices})
     return {"proxy-providers": providers, "proxy-groups": groups, "rules": base["rules"]}
+
+
+def atomic(path, data):
+    """同目录写完再替换，备份传入原始字节以保留编码和换行。"""
+    options = {"mode": "w", "encoding": "utf-8"} if isinstance(data, str) else {}
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, **options)
+    try:
+        with tmp:
+            tmp.write(data)
+        Path(tmp.name).replace(path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
 
 
 def generate():
@@ -111,10 +127,7 @@ def generate():
         raise ValueError("配置回读校验失败")
     OUT.mkdir(parents=True, exist_ok=True)
     target = OUT / FILENAME
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=OUT, delete=False) as tmp:
-        tmp.write("# 私人配置，含订阅链接，请勿分享。请导入全新的 FlClash 自定义配置。\n")
-        tmp.write(raw)
-    Path(tmp.name).replace(target)
+    atomic(target, "# 私人配置，含订阅链接，请勿分享。请导入全新的 FlClash 自定义配置。\n" + raw)
     print(target)
     print(f"{len(sources)} 份订阅，{len(doc['rules'])} 条分流规则")
     for cc, pattern in COUNTRIES.items():
@@ -123,6 +136,9 @@ def generate():
 
 
 if __name__ == "__main__":
+    # Windows 重定向可能使用本地代码页，避免文件已生成却因打印中文而报错。
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(errors="backslashreplace")
     try:
         generate()
     except (OSError, ValueError, KeyError, sqlite3.Error, yaml.YAMLError) as exc:

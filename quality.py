@@ -9,10 +9,11 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import sys
 import tempfile
 
-from build import HOME, OUT, COUNTRIES, TARGET, TYPES, config, read_profiles, yaml
-from probe import EXE, EXE_HASH, atomic, fingerprint, scan, sha256
+from build import HOME, OUT, COUNTRIES, TARGET, TYPES, atomic, config, read_profiles, yaml
+from probe import EXE, EXE_HASH, fingerprint, scan, sha256
 
 IMPORT = OUT / "质量优选.yaml"
 REPORT = OUT / "质量报告.md"
@@ -82,7 +83,7 @@ def rank(items, batch, previous):
             note.append("两次出口不同")
         if flags.get("is_datacenter") and record.get("type") not in (None, "hosting", "datacenter"):
             note.append("类型冲突，按机房")
-        if record and not (record.get("cc1") and record.get("cc2")):
+        if record and record.get("cc1") != record.get("cc2"):
             note.append("单源")
         penalty = sum(v for k, v in RISK.items() if flags.get(k))
         note.extend(k[3:].upper() for k in RISK if flags.get(k))
@@ -159,7 +160,7 @@ def report(rows, excluded, batch, total):
             f"{answered} 条 · 未返回 {total-answered} 条 · 暂不采用 {len(excluded)} 条", "",
             f"当前首选 **{clean(rows[0][1]['name'])}**", "",
             f"按每条线路首次返回的 IP 统计，共观察到 {len(exits)} 个不同出口。查询失败的节点不一定离线。", "",
-            "先按国家再按类型排序。同类优先风险标记较少的节点。没有风险数据不等于没有风险。",
+            "先按国家再按类型排序。同类优先风险加权分较低的节点。没有风险数据不等于没有风险。",
             "家宽表示名称标有家宽且检测为住宅。类型来自第三方数据库，不能证明是独享住宅 IP。",
             "IPQuery 提供国家和风险标记，ident.me 提供国家和网络类型。若任一来源明确提示机房，按机房处理。", "",
             "| 国家 | " + " | ".join(TIER) + " |", "|---|" + "---:|" * len(TIER)]
@@ -206,10 +207,9 @@ def run(apply=False, batch=None):
     if destination:
         if destination != managed_file(label) or destination.read_bytes() != before:
             raise ValueError("导入文件发生变化，未写入")
-        old = before.decode("utf-8")
-        updated = dump({"proxies": nodes})
-        if yaml.safe_load(old) != {"proxies": nodes}:
-            atomic(OUT / "上次节点备份.yaml", old)
+        if yaml.safe_load(before) != {"proxies": nodes}:
+            updated = dump({"proxies": nodes})
+            atomic(OUT / "上次节点备份.yaml", before)
             atomic(destination, updated)
             print("已更新专用节点文件，原文件已备份")
         else:
@@ -220,6 +220,9 @@ def run(apply=False, batch=None):
 
 
 if __name__ == "__main__":
+    # 节点名称中的旗帜等字符可能超出重定向输出的代码页。
+    if sys.stdout is not None:
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="同时同步到已导入的专用节点文件")
     args = parser.parse_args()

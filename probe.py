@@ -67,9 +67,13 @@ def lookup(proxy):
                 response = client.get(url)
                 response.raise_for_status()
                 obj = response.json()
-                if (not isinstance(obj, dict) or not isinstance(obj.get("ip"), str)
-                        or not ipaddress.ip_address(obj["ip"]).is_global):
+                if not isinstance(obj, dict) or not isinstance(obj.get("ip"), str):
                     raise ValueError("unusable address")
+                address = ipaddress.ip_address(obj["ip"])
+                if not address.is_global:
+                    raise ValueError("unusable address")
+                # 同一 IPv6 的缩写和完整写法应计为同一出口。
+                obj["ip"] = str(address)
                 replies.append(obj)
             except (httpx.HTTPError, ValueError, KeyError, TypeError):
                 replies.append({})
@@ -81,29 +85,17 @@ def fingerprint(node):
 
 
 def sample(pair):
-    """Only retain a keyed fingerprint of an exit, countries and quality indicators."""
+    """各字段独立取值，单个字段异常时保留其他有效结果。"""
     a, b = pair
-    risk = a.get("risk") or {}
-    location = a.get("location") or {}
-    if not isinstance(location, dict) or not isinstance(risk, dict):
-        return {}
     if not a and not b:
         return {}
+    risk = a.get("risk") if isinstance(a.get("risk"), dict) else {}
+    location = a.get("location") if isinstance(a.get("location"), dict) else {}
     flags = {k: risk[k] for k in ("is_datacenter", "is_mobile", "is_proxy", "is_vpn", "is_tor")
              if type(risk.get(k)) is bool}
     return {"cc1": location.get("country_code"), "cc2": b.get("cc"),
             "type": b.get("type"), "risk": flags,
             "split": bool(a and b and a["ip"] != b["ip"])}
-
-
-def atomic(path, data):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                     delete=False) as f:
-        f.write(data)
-    try:
-        Path(f.name).replace(path)
-    finally:
-        Path(f.name).unlink(missing_ok=True)
 
 
 def scan(nodes):

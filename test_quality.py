@@ -9,11 +9,57 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import build
+import probe
 import quality as q
 from verify import example_profiles, fixture, local_node, run_core
 
 
 class QualityTest(unittest.TestCase):
+    def test_cached_template_and_node_only_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profiles = root / "profiles"
+            profiles.mkdir()
+            with closing(sqlite3.connect(root / "database.sqlite")) as db:
+                db.execute("create table profiles(id,type,url)")
+                db.executemany("insert into profiles values(?,'url',?)",
+                               [(i, f"https://example.invalid/{i}") for i in range(1, 4)])
+                db.commit()
+            template = {"proxies": [{"name": "SG"}],
+                        "proxy-groups": [{"name": "Proxies"}, {"name": "自动切换", "proxies": ["DIRECT"]}]}
+            for i, rules in [(1, ["MATCH,DIRECT"]), (2, ["MATCH,Proxies"]), (3, None)]:
+                doc = {**template, "rules": rules} if rules else template
+                (profiles / f"{i}.yaml").write_text(q.dump(doc), encoding="utf-8")
+            with patch.object(build, "HOME", root):
+                sources, base = build.read_profiles()
+            result = build.config(sources, base)
+            self.assertEqual(result["rules"], ["MATCH,Proxies"])
+            self.assertEqual(len(result["proxy-providers"]), 3)
+            self.assertEqual(result["proxy-providers"]["来源1"]["url"], "https://example.invalid/2")
+            self.assertEqual([g["type"] for g in result["proxy-groups"] if g["name"] == "自动切换"],
+                             ["fallback"])
+
+    def test_partial_lookup_keeps_country_and_risk(self):
+        a = {"ip": "8.8.8.8", "location": {"country_code": "US"}, "risk": "unknown"}
+        b = {"ip": "8.8.8.8", "cc": "JP", "type": "residential"}
+        self.assertEqual(q.countries(probe.sample((a, b))), {"US", "JP"})
+        a.update(location="unknown", risk={"is_datacenter": True})
+        record = probe.sample((a, b))
+        self.assertEqual(q.countries(record), {"JP"})
+        self.assertEqual(q.classify(record, "JP"), "机房")
+
+    def test_failed_write_cleans_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.yaml"
+            path.write_bytes(b"old")
+            with self.assertRaises(UnicodeEncodeError):
+                q.atomic(path, "\ud800")
+            with patch.object(Path, "replace", side_effect=PermissionError), self.assertRaises(PermissionError):
+                q.atomic(path, "new")
+            self.assertEqual(path.read_bytes(), b"old")
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_priorities_and_conflicts(self):
         items, records = [], {}
         cases = [("US", "residential", "US", False), ("JP-家宽", "residential", "JP", False),
@@ -37,7 +83,7 @@ class QualityTest(unittest.TestCase):
         for ts, expected in [(2, "住宅"), (q.AGE + 2, "未知")]:
             rows, _, _ = q.rank([(1, n)], {"checked": ts, "records": {}}, cache)
             self.assertEqual(rows[0][3], expected)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(q, "STATE", Path(tmp) / "state.json"), \
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(q, OUT=Path(tmp), STATE=Path(tmp) / "state.json"), \
                 patch.object(q, "read_profiles", return_value=example_profiles()), \
                 patch.object(q, "atomic") as write, self.assertRaisesRegex(ValueError, "不足一半"):
             q.run(batch={"checked": 12, "records": {}})
@@ -77,8 +123,8 @@ class QualityTest(unittest.TestCase):
                 db.execute("insert into profiles values(1,'url','source','https://example.invalid')")
                 db.commit()
             state.write_text(json.dumps({"label": "AutoProxy-demo"}))
-            original = "proxies: [{name: '[AP:SG] old'}]"
-            path.write_text(original)
+            original = b"proxies: [{name: '[AP:SG] old'}]\r\n"
+            path.write_bytes(original)
             nodes = [{"name": name, "type": "http", "server": "127.0.0.1", "port": 10001}
                      for name in ("JP-家宽", "SG-1")]
             profiles = ([("https://example.invalid", nodes)], {"rules": ["MATCH,Proxies"], "proxy-groups": []})
@@ -89,7 +135,7 @@ class QualityTest(unittest.TestCase):
                 q.run(apply=True, batch=batch)
                 changed = path.read_bytes()
                 self.assertTrue(q.yaml.safe_load(changed)["proxies"][0]["name"].startswith("[AP:SG]"))
-                self.assertEqual((root / "上次节点备份.yaml").read_text(), original)
+                self.assertEqual((root / "上次节点备份.yaml").read_bytes(), original)
                 self.assertEqual(source.read_text(), "original subscription")
                 with self.assertRaises(ValueError):
                     q.run(apply=True, batch={"checked": 6, "records": {}})
