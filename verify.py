@@ -13,7 +13,7 @@ import threading
 import time
 import urllib.request
 
-from build import AUTO, COUNTRIES, OUT, Path, config, yaml
+from build import AUTO, COUNTRIES, OUT, Path, config, yaml, NO_WINDOW
 from probe import EXE, EXE_HASH
 
 
@@ -110,7 +110,7 @@ def run_core(doc, pools, test_health):
         query.folder = folder
 
         with subprocess.Popen([str(EXE), "-d", tmp], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              creationflags=subprocess.CREATE_NO_WINDOW) as proc:
+                              **NO_WINDOW) as proc:
             try:
                 for _ in range(70):
                     if proc.poll() is not None:

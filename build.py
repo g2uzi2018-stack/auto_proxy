@@ -6,14 +6,22 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 
 import yaml
 
 
-HOME = Path(os.environ["APPDATA"]) / "com.follow" / "clash"
-OUT = Path(os.environ["LOCALAPPDATA"]) / "AutoProxy"
+if os.name == "nt":
+    HOME = Path(os.environ["APPDATA"]) / "com.follow" / "clash"
+    OUT = Path(os.environ["LOCALAPPDATA"]) / "AutoProxy"
+    NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW}
+else:
+    DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    HOME = DATA / "com.follow.clash"
+    OUT = DATA / "AutoProxy"
+    NO_WINDOW = {}
 FILENAME = "自动切换.yaml"
 AUTO = "自动切换"
 TEST_URL = "https://www.gstatic.com/generate_204"

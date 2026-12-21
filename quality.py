@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from build import HOME, OUT, COUNTRIES, TARGET, TYPES, atomic, config, read_profiles, yaml
+from build import HOME, OUT, COUNTRIES, TARGET, TYPES, atomic, config, read_profiles, yaml, NO_WINDOW
 from probe import EXE, EXE_HASH, fingerprint, scan, sha256
 
 IMPORT = OUT / "质量优选.yaml"
@@ -145,7 +145,7 @@ def validate(nodes):
         path = Path(folder) / "config.yaml"
         path.write_text(dump({"proxies": nodes, "rules": ["MATCH,REJECT"]}), encoding="utf-8")
         subprocess.run([str(EXE), "-d", folder, "-t"], capture_output=True, check=True,
-                       timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+                       timeout=20, **NO_WINDOW)
 
 
 def report(rows, excluded, batch, total):

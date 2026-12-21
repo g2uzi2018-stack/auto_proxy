@@ -12,10 +12,16 @@ import time
 
 import httpx
 
-from build import OUT, Path, yaml
+from build import OUT, Path, yaml, NO_WINDOW, sys
 
-EXE = OUT / "tools" / "mihomo-windows-amd64-v1.exe"
-EXE_HASH = "91252a65f22b21fe9185872f38b58e793c994bd2a3749df2327612c827eef292"
+EXE = OUT / "tools" / (
+    "mihomo-windows-amd64-v1.exe" if sys.platform == "win32" else "mihomo-linux-amd64-v1"
+)
+EXE_HASH = (
+    "91252a65f22b21fe9185872f38b58e793c994bd2a3749df2327612c827eef292"
+    if sys.platform == "win32"
+    else "0f3f476f9d3ae85bc8f95fe397af7ab822a1c4548a66a2e60d5de176d0c92f4a"
+)
 ENDPOINTS = ("https://api.ipquery.io/?format=json", "https://ident.me/json")
 
 
@@ -40,7 +46,7 @@ def isolated(nodes):
             doc = {"mode": "rule", "log-level": "silent", "geo-auto-update": False,
                    "proxies": proxies, "listeners": listeners, "rules": ["MATCH,REJECT"]}
             (Path(tmp) / "config.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
-        with subprocess.Popen([str(EXE), "-d", tmp], creationflags=subprocess.CREATE_NO_WINDOW,
+        with subprocess.Popen([str(EXE), "-d", tmp], **NO_WINDOW,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
             try:
                 for _ in range(80):

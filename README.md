@@ -1,6 +1,6 @@
 # auto_proxy
 
-为 Windows 版 [FlClash](https://github.com/concord-net/FlClash) 合并多份订阅，按出口国家和 IP 类型生成自动故障切换配置。
+为 [FlClash](https://github.com/concord-net/FlClash)（Windows / Linux）合并多份订阅，按出口国家和 IP 类型生成自动故障切换配置。
 
 默认顺序是 **新加坡 → 日本 → 美国**。国家优先于 IP 类型，所以可用的新加坡机房线路会排在日本家宽之前。脚本负责检测并排序，日常连通性检查与故障切换由 [Mihomo](https://wiki.metacubex.one/config/proxy-groups/fallback/) 负责。
 
@@ -12,7 +12,7 @@
 | 检测实际出口，预览新排序 | `python quality.py` 或双击 `检测一次.cmd` | `质量优选.yaml` 和 `质量报告.md`，不改 FlClash |
 | 更新已导入的实测版 | `python quality.py --apply` | 重新检测、备份并更新专用节点文件 |
 
-生成的配置、报告、状态和备份均在 `%LOCALAPPDATA%\AutoProxy`。`--apply` 还会同步 FlClash 中的专用节点文件。**配置及备份含订阅链接或代理凭据，报告含节点名称，请勿公开这些文件。** 项目不包含可用节点，也不会自动创建计划任务。
+生成的配置、报告、状态和备份均在 `%LOCALAPPDATA%\AutoProxy`（Linux 为 `~/.local/share/AutoProxy`）。`--apply` 还会同步 FlClash 中的专用节点文件。**配置及备份含订阅链接或代理凭据，报告含节点名称，请勿公开这些文件。** 项目不包含可用节点，也不会自动创建计划任务。
 
 ## 使用前检查
 
@@ -45,6 +45,37 @@ Expand-Archive -LiteralPath $zip -DestinationPath $tools -Force
 ```
 
 脚本会再次校验 `mihomo-windows-amd64-v1.exe`。其他版本的内核需要重新验证兼容性并调整 `probe.py` 中的哈希值。
+
+## Linux（本机）
+
+路径：脚本输出 `~/.local/share/AutoProxy`（可用 `XDG_DATA_HOME` 改写），FlClash 数据在 `~/.local/share/com.follow.clash`。以下以本机 `~/workspace/auto_proxy` 为准。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+# 独立内核 mihomo-linux-amd64-v1（v1.19.35，脚本会校验其 SHA-256）
+mkdir -p ~/.local/share/AutoProxy/tools
+curl -L --http1.1 -o /tmp/mihomo.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-v1-v1.19.35.gz
+gunzip -c /tmp/mihomo.gz > ~/.local/share/AutoProxy/tools/mihomo-linux-amd64-v1
+chmod +x ~/.local/share/AutoProxy/tools/mihomo-linux-amd64-v1
+```
+
+检测与更新：
+
+```bash
+./检测一次.sh            # 等同 quality.py：生成 质量优选.yaml / 质量报告.md
+./检测一次.sh --apply    # 重新检测并更新已导入的专用节点文件
+```
+
+第一次导入（需要 FlClash 正在运行；脚本会停掉它、写库、重启并自检，失败自动回滚）：
+
+```bash
+.venv/bin/python apply_linux.py
+```
+
+它做的是 FlClash「配置 → ＋ → 自定义 → 导入 → 通过文件导入 质量优选.yaml」的等价操作：建一个 file 节点配置 `AutoProxy-…`（`profiles/<id>.yaml`）、一个 custom 配置 `AutoProxy 质量优选`（分组 + 规则，overrides 挂 proxy-providers），并把 `currentProfileId` 切到新配置。相关脚本：`flclash_import.py` 写 FlClash 数据库，`_indexing.py` 是 FlClash `indexing.dart` 的 Python 移植（生成排序键）。执行前的数据库与 `shared_preferences.json` 备份在 `~/.local/share/AutoProxy/backups/linux-<时间>/`，回滚时把它们拷回 FlClash 数据目录再重启即可。
+
+注意：本机 curl（OpenSSL 3.5）默认 ClientHello 带 X25519MLKEM768，经这些 SS+obfs 节点访问部分 HTTPS 站点会意外断连（`curl --curves X25519`、Python ssl 和浏览器正常），所以 `apply_linux.py` 的连通性自检用 Python TLS，不用 curl。
 
 ## 第一次运行
 
