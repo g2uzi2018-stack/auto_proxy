@@ -73,7 +73,7 @@ chmod +x ~/.local/share/AutoProxy/tools/mihomo-linux-amd64-v1
 .venv/bin/python apply_linux.py
 ```
 
-它做的是 FlClash「配置 → ＋ → 自定义 → 导入 → 通过文件导入 质量优选.yaml」的等价操作：建一个 file 节点配置 `AutoProxy-…`（`profiles/<id>.yaml`）、一个 custom 配置 `AutoProxy 质量优选`（分组 + 规则，overrides 挂 proxy-providers），并把 `currentProfileId` 切到新配置。相关脚本：`flclash_import.py` 写 FlClash 数据库，`_indexing.py` 是 FlClash `indexing.dart` 的 Python 移植（生成排序键）。执行前的数据库与 `shared_preferences.json` 备份在 `~/.local/share/AutoProxy/backups/linux-<时间>/`，回滚时把它们拷回 FlClash 数据目录再重启即可。
+它做的是 FlClash「配置 → ＋ → 自定义 → 导入 → 通过文件导入 质量优选.yaml」的等价操作：建一个 file 节点配置 `AutoProxy-…`（`profiles/<id>.yaml`）、一个 custom 配置 `AutoProxy 质量优选`（分组 + 规则，overrides 挂 proxy-providers），并把 `currentProfileId` 切到新配置。相关脚本：`flclash_import.py` 写 FlClash 数据库，`_indexing.py` 是 FlClash `indexing.dart` 的 Python 移植（生成排序键）。执行前的数据库与 `shared_preferences.json` 备份在 `~/.local/share/AutoProxy/backups/linux-<时间>/`，手动回滚时先停止 FlClash，再将它们拷回 FlClash 数据目录并删除可能残留的 `database.sqlite-wal` / `database.sqlite-shm` 后重启即可。
 
 注意：本机 curl（OpenSSL 3.5）默认 ClientHello 带 X25519MLKEM768，经这些 SS+obfs 节点访问部分 HTTPS 站点会意外断连（`curl --curves X25519`、Python ssl 和浏览器正常），所以 `apply_linux.py` 的连通性自检用 Python TLS，不用 curl。
 
