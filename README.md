@@ -2,7 +2,7 @@
 
 为 [FlClash](https://github.com/concord-net/FlClash)（Windows / Linux）合并多份订阅，按出口国家和 IP 类型生成自动故障切换配置。
 
-默认顺序是 **新加坡 → 日本 → 美国**。国家优先于 IP 类型，所以可用的新加坡机房线路会排在日本家宽之前。脚本负责检测并排序，日常连通性检查与故障切换由 [Mihomo](https://wiki.metacubex.one/config/proxy-groups/fallback/) 负责。
+默认顺序是 **新加坡 → 日本 → 美国**。国家优先于 IP 类型，所以可用的新加坡机房线路会排在日本家宽之前。[Mihomo](https://wiki.metacubex.one/config/proxy-groups/fallback/) 负责 Google 204 故障切换。需要监测 ChatGPT、Antigravity 和 AGX 时，可另行启动联合监测。
 
 ## 选择用法
 
@@ -11,8 +11,51 @@
 | 按节点名称生成配置 | `python build.py` | `自动切换.yaml`，不发出质量查询 |
 | 检测实际出口，预览新排序 | `python quality.py` 或双击 `检测一次.cmd` | `质量优选.yaml` 和 `质量报告.md`，不改 FlClash |
 | 更新已导入的实测版 | `python quality.py --apply` | 重新检测、备份并更新专用节点文件 |
+| 只保留能连通 AGX 的节点 | `python quality.py --apply --require-agx` | 先经每个候选节点探测 peer-remote 的 AGX，再从排序结果中排除不通的节点 |
+| 同时检查 ChatGPT、Antigravity 和 AGX | `python quality.py --apply --require-ai --require-agx` | 只写入通过三个站点 TLS 校验、AGX 探测和出口筛选的节点，保持现有国家、类型和风险排序 |
+| 运行中监测 AI 和 AGX | `python agx_watch.py --require-ai` | 自动配置下每 60 秒检查一次，连续 3 轮异常才寻找备选，原订阅或手选时待机 |
+| 定时检查 AGX，失联时切换 | `python agx_watch.py`（Windows 加 `.venv\Scripts\python.exe`） | 每 60 秒探测一次，不通时把能连通 AGX 的节点提前，FlClash 自动跟到首位 |
 
 生成的配置、报告、状态和备份均在 `%LOCALAPPDATA%\AutoProxy`（Linux 为 `~/.local/share/AutoProxy`）。`--apply` 还会同步 FlClash 中的专用节点文件。**配置及备份含订阅链接或代理凭据，报告含节点名称，请勿公开这些文件。** 项目不包含可用节点，也不会自动创建计划任务。
+
+## ChatGPT 和 Antigravity 连通筛选
+
+Google 204 正常的节点也可能在连接 ChatGPT 或 Google 登录时中断。需要同时使用这两个应用和 AGX 时，在项目目录运行以下命令。去掉 `--apply` 可先生成报告和导入文件，不改 FlClash。
+
+```powershell
+.\.venv\Scripts\python.exe quality.py --apply --require-ai --require-agx
+```
+
+- `--require-ai` 经候选节点依次连接 `chatgpt.com`、`accounts.google.com`、`daily-cloudcode-pa.googleapis.com` 的 443 端口。每个域名的连接和 TLS 握手共用 5 秒，要求系统信任证书且主机名匹配。遇到首个失败即排除该节点，报告记录域名和错误类型。站点可看到出口 IP，脚本不发送应用请求或登录信息。
+- 可单用 `--require-ai`。与 `--require-agx` 同用时，先排除 AGX 不通的节点，余下还须通过 AI 检查和原有出口筛选。每轮重新验证 TLS，出口缓存不能代替握手。无节点通过、全体候选中不足一半返回国家，或通过筛选的线路中没有本轮确认的目标出口时，只更新失败报告，保留原节点文件、导入文件和状态。
+- 选项只对本次生成有效。后续同步要保留这两项筛选，请继续带上两个参数。去掉 `--require-ai` 并重新运行 `--apply --require-agx` 即可恢复仅筛选 AGX 的方式。同步不会切换当前配置或手选节点。
+- TLS 通过仅说明检测当时能建连。未检查登录状态、接口权限或长连接稳定性。生成时的筛选不会启动后台监测。
+
+## 运行期间联合监测
+
+导入质量优选后，在项目目录运行以下命令。Windows 使用当前用户的 Python 虚拟环境。Linux 对应入口为 `.venv/bin/python agx_watch.py --require-ai`。
+
+```powershell
+.\.venv\Scripts\python.exe agx_watch.py --require-ai --once  # 只检查当前代理，不改节点
+.\.venv\Scripts\python.exe agx_watch.py --require-ai         # 前台常驻，Ctrl+C 停止
+```
+
+- **接管条件**　`[agx]` 的 `proxy` 指向 FlClash 本地 HTTP 或 SOCKS5 端口。使用质量优选自定义配置、规则模式、`Proxies → 自动切换`，Google、OpenAI、Final 保持指向 Proxies。原订阅、手选、端口未就绪时待机，回到自动配置后重新计数。单次诊断可检查手选线路。
+- **故障判断**　默认每 60 秒一轮，可用 `--interval` 指定秒数。每轮经本地代理检查上述三个域名的 TLS 握手和 AGX 的 SSH 欢迎行，任意一项失败算该轮异常，多项失败也只计一轮。连续 3 轮异常才寻找备选，首次异常到第三轮通常约 120 秒。中间有一轮全通过即清零。健康时不写文件，不因延迟变化或旧首选恢复而主动换节点。
+- **切换与恢复**　按专用节点文件顺序从第二条开始，每批最多 5 条并行检查。选用首个同时通过 AI 和 AGX 的备选。写入前复测当前线路并核对自动配置和文件内容。原线路已恢复、用户改为手选、文件发生变化或没有合格备选时，保留当前顺序。发生切换时先备份到输出目录的 `AGX切换前备份.yaml`，把新首选之前的节点移到末尾，随后通过本地代理复测。持续异常将重新累计 3 轮。质量报告显示生成时的排序，运行中调整只写专用节点文件。
+- **使用边界**　Mihomo 的 Google 204 检查仍独立运行，可能跳过文件首位或自行回切。联合监测不强制断开已建立的会话，不操作账号。停止监测可恢复只用 Mihomo 的方式，重新运行质量同步可恢复质量排序。省略 `--require-ai` 启动脚本会进入下节的仅 AGX 模式，不要同时启动两个监测进程。
+- **Windows 登录自启**　任务计划程序可按当前用户登录触发，程序用项目的 `.venv\Scripts\pythonw.exe`，参数为带双引号的 `agx_watch.py` 绝对路径和 `--require-ai`，工作目录为项目根目录。设置不限制运行时长、已有实例运行时不重复启动。后台状态变化写入项目 `log/YYYY-MM-DD/log_agx_watch.log`。已安装名为 `AutoProxy-AI-AGX` 的任务时，可用 `Get-ScheduledTask -TaskName AutoProxy-AI-AGX` 查看，使用 `Stop-ScheduledTask` 停止本次运行，`Disable-ScheduledTask` 禁用登录自启，`Enable-ScheduledTask` 和 `Start-ScheduledTask` 恢复，均使用同一 `-TaskName`。
+
+## 仅监测 AGX
+
+AGX 指 peer-remote 连接的那台远程服务器，地址取自 `~/.peer-remote/config.ini` 的 `[agx]`（`host`、`port`，可选 `proxy`）。脚本只读这几个字段，不读私钥，也不把地址写进代码、报告或日志。
+
+- **单次探测**：`python agx_watch.py --once`。经 `[agx]` 的 `proxy`（未配置时直连）连到 `host:port`，收到以 `SSH-` 开头的欢迎行才算在线；过程不登录、不执行远端命令。
+- **定时探测**：`python agx_watch.py`，默认每 60 秒一次。单次探测失败会间隔 2 秒再确认，连续 3 次失败才判定 AGX 不可达（避免跨境线路一次瞬时超时就切换）。判定不可达后用临时 Mihomo 经已导入的每个专用节点探测 `host:port`，把可达节点按原排序提前写回专用节点文件（当前首节点若从新连接看仍可达，说明旧连接坏了，把下一个可达节点提前强制切走），由 FlClash 的 `自动切换` fallback 跟随新顺序。每次失联只切换一次，探测恢复后再次失联才允许再切；写入失败会在下一轮重试。未配置 `proxy`（无法确认切换作用于实际线路）时只把不可达节点后移、不轮换首位，也不做恢复验证。
+- **间隔理由**：`agx_watch.py` 按自身周期发现失联（一次 60 秒周期加约 19 秒确认：3 次探测各 5 秒超时 + 2 次 2 秒间隔），与 fallback 对 Google 204 的健康检查（120 秒）彼此独立；再缩短探测间隔只会增加探测流量，不会加快 fallback 自己的切换判断。探测只建 TCP 连接并读取完整 SSH 欢迎行，不登录、不执行远端命令，在线时开销很小；失联时才会启动临时内核逐节点探测。
+- **选项 `--require-agx`**：运行 `python quality.py --apply --require-agx` 时，经每个候选节点探测 AGX。AGX 不通、或本次和有效缓存都无法确认出口国家的节点会被排除。报告注明筛选条件和排除原因。没有节点可入选时只更新报告，保留原配置和状态。
+- **前置条件**：必须先导入过 `质量优选.yaml` 并运行过 `quality.py --apply`（脚本从 `quality-state.json` 读取导入标签），FlClash 正在运行且 `Proxies` 指向 `自动切换`。多个来源的 `自动切换.yaml` 不含单一专用文件，请用实测版。
+- **自动运行**：项目仍不自动创建计划任务。需要常驻时，让 Windows 任务计划程序以当前用户运行 `agx_watch.py`（登录时启动，脚本自身循环），或在 Linux 用同样方式常驻。
 
 ## 使用前检查
 
@@ -65,6 +108,11 @@ chmod +x ~/.local/share/AutoProxy/tools/mihomo-linux-amd64-v1
 ```bash
 ./检测一次.sh            # 等同 quality.py：生成 质量优选.yaml / 质量报告.md
 ./检测一次.sh --apply    # 重新检测并更新已导入的专用节点文件
+./检测一次.sh --apply --require-agx   # 同上，并只保留能连通 AGX 的节点
+./检测一次.sh --apply --require-agx --require-ai  # 同时校验 ChatGPT 和 Antigravity 相关站点
+.venv/bin/python agx_watch.py --once  # 探测一次 AGX 在线状态
+.venv/bin/python agx_watch.py         # 每 60 秒探测，失联时切换
+.venv/bin/python agx_watch.py --require-ai  # 替代上一条，同时监测 AI 和 AGX
 ```
 
 第一次导入（需要 FlClash 正在运行；脚本会停掉它、写库、重启并自检，失败自动回滚）：
@@ -107,8 +155,8 @@ chmod +x ~/.local/share/AutoProxy/tools/mihomo-linux-amd64-v1
 ## 本地测试
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_quality
+.\.venv\Scripts\python.exe -m unittest -v test_quality test_watch
 .\.venv\Scripts\python.exe verify.py
 ```
 
-单元测试覆盖缓存与模板选择、双源判断、排序及写入失败时的文件保护。测试使用模拟订阅、临时数据库和本机 HTTP 服务，无需私人配置或真实代理。没有独立内核时，单元测试会跳过依赖内核的用例。`verify.py` 需要已安装的指定内核，用于演练多个来源的节点排序、断线切换和恢复回切。
+单元测试覆盖缓存与模板选择、双源判断、排序、AI 与 AGX 筛选叠加、联合监测连续失败计数、手选待机和文件保护。测试使用模拟订阅、临时数据库和本机 HTTP 服务，无需私人配置或真实代理。没有独立内核时，单元测试会跳过依赖内核的用例。`verify.py` 需要已安装的指定内核，用于演练多个来源的节点排序、断线切换和恢复回切。
